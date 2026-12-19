@@ -1,0 +1,433 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local player = Players.LocalPlayer
+local gui = player:WaitForChild("PlayerGui")
+local stats = player:WaitForChild("_stats")
+local settings = player:WaitForChild("_settings")
+local cache = ReplicatedStorage:WaitForChild("_FX_CACHE")
+
+local remotes = ReplicatedStorage
+    :WaitForChild("endpoints")
+    :WaitForChild("client_to_server")
+
+local buy = remotes:WaitForChild("buy_from_banner")
+local redeem = remotes:WaitForChild("redeem_quest")
+local equip = remotes:WaitForChild("equip_unit")
+local sell = remotes:WaitForChild("sell_units")
+local useItem = remotes:WaitForChild("use_unique_item")
+
+local gems = stats:WaitForChild("gem_amount")
+local pearls = stats:WaitForChild("_resourceSummerPearls")
+
+local GEM_PRIJS = 50
+local SUMMER_PRIJS = 150
+local MAX_SLOTS = 6
+
+local rank = {}
+
+local function voegToe(niveau, namen)
+    for _, naam in ipairs(namen) do
+        rank[naam:lower()] = niveau
+    end
+end
+
+voegToe(1, {
+    "Water Goddess", "Armored Crusader", "Fishi",
+    "Izo (Black Fire)", "Elfy", "Iceclaw (Rebirth)",
+    "Desai", "Tamiki", "Crush", "Elyssia", "Lucifer",
+    "Berserker", "Honey", "Hubris (Night)", "Captain (Timeskip)",
+    "Hex", "Thunder Maid", "Faker", "Cherub", "Paradox",
+    "Sword Queen", "Word Mage", "Mochi", "Operator (Place)",
+    "Reliable Student", "Arlem", "Dreamer", "Sepsis", "Gambler",
+    "Shadow Sorcerer (Incident)", "Calm Killer", "Iron Sentinel",
+    "Griffin", "Carrot (Super III)", "Ghost-kun", "Lilia",
+    "Shinobi (Awakened)", "Time Wizard", "Akane", "Bloodcry",
+    "Idol", "Zombie", "Tango (Score)", "Golden Tyrant", "Priest",
+    "Jose (Shining Gem)", "Red Scar", "Lex", "Wratho", "Ashborn",
+    "Flutter", "Demon Girl", "Lovey", "Delinquent (Serious)",
+    "Spirit Reaper (Dusk)",
+})
+
+voegToe(2, {
+    "Windsong", "Usurper", "Blackhair", "Bulby", "Snow Reaper",
+    "Commander", "Zap", "Izo", "Jane", "Ghoul (Centipede)",
+    "Iceclaw", "Blacksteel", "Hammergirl",
+})
+
+voegToe(3, {
+    "C.E.O.", "Killer", "Spirit Reaper (Masked)", "Sandy",
+})
+
+voegToe(4, {
+    "Spirit Reaper", "Senkuro", "Blossom", "Shinobi",
+    "Kolo", "Joyo", "Captain", "Joan",
+})
+
+local function zetSetting(naam, waarde)
+    local object = settings:FindFirstChild(naam)
+
+    if object and object:IsA("BoolValue") then
+        object.Value = waarde
+        print(naam, "=", object.Value)
+    else
+        warn("Instelling niet gevonden:", naam)
+    end
+end
+
+local function claimQuests()
+    local questUI = gui:FindFirstChild("QuestsUI")
+
+    if not questUI then
+        warn("QuestsUI niet geladen.")
+        return
+    end
+
+    local gezien = {}
+
+    for _, frame in ipairs(questUI:GetDescendants()) do
+        if frame:IsA("Frame") and frame.Name:match("^%{[%x%-]+%}$") then
+            local claim = frame:FindFirstChild("ClaimQuest")
+            local incomplete = frame:FindFirstChild("Incomplete")
+
+            if claim and claim:IsA("GuiObject") and claim.Visible
+                and incomplete and incomplete:IsA("GuiObject")
+                and not incomplete.Visible and not gezien[frame.Name] then
+
+                gezien[frame.Name] = true
+
+                local ok, result = pcall(function()
+                    return redeem:InvokeServer(frame.Name)
+                end)
+
+                print("Quest-aanvraag:", frame.Name, ok, result)
+                task.wait(0.5)
+            end
+        end
+    end
+end
+
+local function summon(banner, currency, prijs)
+    local alleenX1 = false
+
+    while currency.Value >= prijs do
+        local voor = currency.Value
+        local x10 = not alleenX1 and voor >= prijs * 10
+
+        print("Summon:", banner, x10 and "x10" or "x1", "| Saldo:", voor)
+
+        local ok, result = pcall(function()
+            return buy:InvokeServer(banner, x10 and "gems10" or "gems")
+        end)
+
+        if not ok then
+            warn("Summon mislukt:", result)
+            break
+        end
+
+        local deadline = os.clock() + 10
+
+        repeat
+            task.wait(0.5)
+        until currency.Value < voor or os.clock() >= deadline
+
+        if currency.Value >= voor then
+            if x10 then
+                warn("Geen saldoverandering na x10; x1 wordt geprobeerd.")
+                alleenX1 = true
+            else
+                warn("Geen saldoverandering na x1; summonen gestopt.", result)
+                break
+            end
+        else
+            task.wait(1)
+        end
+    end
+end
+
+local function leesUnits()
+    local collection = gui:FindFirstChild("collection")
+    local frames = collection and collection:FindFirstChild("UnitFrames", true)
+
+    if not frames then return nil end
+
+    local units = {}
+    local gezien = {}
+
+    for _, object in ipairs(frames:GetDescendants()) do
+        if object.Name == "_uuid" and object:IsA("StringValue") then
+            local frame = object.Parent
+            local naam = frame:FindFirstChild("name", true)
+            local equipped = frame:FindFirstChild("Equipped", true)
+            local lock = frame:FindFirstChild("LockIcon", true)
+
+            if object.Value ~= "" and not gezien[object.Value]
+                and naam and (naam:IsA("TextLabel") or naam:IsA("TextButton"))
+                and equipped and equipped:IsA("GuiObject")
+                and lock and lock:IsA("GuiObject") then
+
+                gezien[object.Value] = true
+
+                table.insert(units, {
+                    id = object.Value,
+                    naam = naam.Text,
+                    equipped = equipped.Visible,
+                    locked = lock.Visible,
+                })
+            end
+        end
+    end
+
+    return units
+end
+
+local function openUnits()
+    if typeof(firesignal) ~= "function" then
+        warn("Deze executor ondersteunt firesignal niet.")
+        return false
+    end
+
+    local leftUI = gui:FindFirstChild("LeftUI_test")
+    local buttons = leftUI and leftUI:FindFirstChild("Buttons")
+    local knop = buttons and buttons:FindFirstChild("Inventory")
+
+    if not knop or not knop:IsA("GuiButton") then
+        warn("Units-knop niet gevonden.")
+        return false
+    end
+
+    firesignal(knop.Activated)
+
+    for _ = 1, 10 do
+        local units = leesUnits()
+
+        if units and #units > 0 then
+            print("Units geladen:", #units)
+            return true
+        end
+
+        task.wait(1)
+    end
+
+    warn("Units-menu geopend, maar geen unitgegevens geladen.")
+    return false
+end
+
+local function zoekSkinId()
+    for _, plek in ipairs({ gui, cache }) do
+        for _, frame in ipairs(plek:GetDescendants()) do
+            if frame.Name:lower() == "ichigo_summer_skin" then
+                local id = frame:FindFirstChild("_uuid_or_id", true)
+                    or frame:FindFirstChild("_uuid", true)
+
+                if id and id:IsA("StringValue")
+                    and id.Value:match("^%{[%x%-]+%}$") then
+                    return id.Value
+                end
+            end
+        end
+    end
+end
+
+local function skinSettings()
+    local reaperSkin = false
+    local bulbySkin = false
+
+    for _, plek in ipairs({ gui, cache }) do
+        for _, object in ipairs(plek:GetDescendants()) do
+            local naam = object.Name:lower()
+
+            if naam == "ichigo_summer_skin" then
+                reaperSkin = true
+            elseif naam == "bulma_summer_skin" then
+                bulbySkin = true
+            end
+        end
+    end
+
+    zetSetting("autosell_legendary", false)
+    zetSetting("autosell_legendary_skins", true)
+
+    if reaperSkin then zetSetting("autosell_rare_skins", true) end
+    if bulbySkin then zetSetting("autosell_epic_skins", true) end
+end
+
+local function equipTeam()
+    local units = leesUnits()
+    if not units then return end
+
+    local reaper
+
+    for _, unit in ipairs(units) do
+        if unit.naam:lower() == "spirit reaper" then
+            if not reaper or unit.equipped then
+                reaper = unit
+            end
+
+            if unit.equipped then break end
+        end
+    end
+
+    local skinId = zoekSkinId()
+
+    if reaper and skinId then
+        local ok, result = pcall(function()
+            return useItem:InvokeServer(skinId, {
+                unit_uuid = reaper.id,
+            })
+        end)
+
+        print("Skin-aanvraag:", ok, result)
+        task.wait(1)
+    else
+        warn("Spirit Reaper of Summer-skin-ID niet gevonden.")
+    end
+
+    table.sort(units, function(a, b)
+        if a.id == b.id then return false end
+        if reaper and a.id == reaper.id then return true end
+        if reaper and b.id == reaper.id then return false end
+
+        local ar = rank[a.naam:lower()] or math.huge
+        local br = rank[b.naam:lower()] or math.huge
+
+        if ar ~= br then return ar < br end
+        return a.naam:lower() < b.naam:lower()
+    end)
+
+    local bezet = 0
+    local gebruikteNamen = {}
+
+    for _, unit in ipairs(units) do
+        if unit.equipped then
+            bezet += 1
+            gebruikteNamen[unit.naam:lower()] = true
+        end
+    end
+
+    for _, unit in ipairs(units) do
+        if bezet >= MAX_SLOTS then break end
+
+        local naam = unit.naam:lower()
+
+        if rank[naam] and not unit.equipped and not gebruikteNamen[naam] then
+            local ok, result = pcall(function()
+                return equip:InvokeServer(unit.id)
+            end)
+
+            if not ok then
+                warn("Equip mislukt:", unit.naam, result)
+                break
+            end
+
+            task.wait(1)
+
+            local actueel = leesUnits()
+            local bevestigd = false
+
+            if actueel then
+                for _, huidig in ipairs(actueel) do
+                    if huidig.id == unit.id and huidig.equipped then
+                        bevestigd = true
+                        break
+                    end
+                end
+            end
+
+            if not bevestigd then
+                warn("Equip niet bevestigd:", unit.naam, result)
+                break
+            end
+
+            bezet += 1
+            gebruikteNamen[naam] = true
+            print("Uitgerust:", unit.naam)
+        end
+    end
+end
+
+local function verkoopExtras()
+    local units = leesUnits()
+    if not units then return end
+
+    local rares = {}
+    local epics = {}
+    local heeftReaper = false
+
+    for _, unit in ipairs(units) do
+        local naam = unit.naam:lower()
+
+        if naam == "spirit reaper" then
+            heeftReaper = true
+        end
+
+        if rank[naam] == 4 then
+            table.insert(rares, unit)
+        elseif rank[naam] == 3 then
+            table.insert(epics, unit)
+        end
+    end
+
+    local ids = {}
+
+    local function kies(lijst, bewaren, beschermReaper)
+        local extra = math.max(0, #lijst - bewaren)
+
+        for _, unit in ipairs(lijst) do
+            if extra <= 0 then break end
+
+            local isReaper = unit.naam:lower() == "spirit reaper"
+
+            if not unit.equipped and not unit.locked
+                and not (beschermReaper and isReaper) then
+
+                table.insert(ids, unit.id)
+                print("Voor verkoop:", unit.naam, unit.id)
+                extra -= 1
+            end
+        end
+    end
+
+    if heeftReaper then kies(rares, 6, true) end
+    kies(epics, 3, false)
+
+    if #ids > 0 then
+        local ok, result = pcall(function()
+            return sell:InvokeServer(ids)
+        end)
+
+        print("Verkoopaanvraag:", #ids, "|", ok, result)
+    else
+        print("Geen geschikte extra units om te verkopen.")
+    end
+end
+
+-- VOLGORDE
+zetSetting("autosell_legendary", false)
+zetSetting("quick_summon", true)
+
+print("Quests controleren...")
+claimQuests()
+
+zetSetting("quick_summon", true)
+
+print("Gems summonen...")
+summon("EventClover", gems, GEM_PRIJS)
+
+print("Quests opnieuw controleren...")
+claimQuests()
+
+print("Summer Pearls summonen...")
+summon("Summer2026", pearls, SUMMER_PRIJS)
+
+skinSettings()
+
+if openUnits() then
+    print("Team equippen...")
+    equipTeam()
+
+    print("Extra units verkopen...")
+    verkoopExtras()
+end
+
+print("Script klaar.")
